@@ -5,12 +5,14 @@ import tempfile
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Category, Post, Profile
+from .models import Category, Comment, Like, Post, Profile
 
 
 class AuthTests(APITestCase):
@@ -207,3 +209,177 @@ class PostTests(APITestCase):
         response = self.client.get('/api/categories/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data[0]['name'], 'Tech')
+
+class CommentTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='Alice post', content='x')
+        self.other_post = Post.objects.create(author=self.alice, title='Other post', content='x')
+        self.comment = Comment.objects.create(post=self.post, author=self.bob, content='Bob comment')
+        self.list_url = f'/api/posts/{self.post.pk}/comments/'
+        self.detail_url = f'/api/comments/{self.comment.pk}/'
+
+    def test_anyone_can_list_comments(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+
+    def test_list_only_includes_comments_of_that_post(self):
+        Comment.objects.create(post=self.other_post, author=self.bob, content='Elsewhere')
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['content'], 'Bob comment')
+
+    def test_create_comment_requires_login(self):
+        response = self.client.post(self.list_url, {'content': 'Hi'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_create_comment_takes_author_and_post_from_request(self):
+        self.client.force_authenticate(user=self.alice)
+        data = {'content': 'Hi', 'author': 'bob', 'post': self.other_post.pk}
+        response = self.client.post(self.list_url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['author'], 'alice')
+        self.assertEqual(response.data['post'], self.post.pk)
+
+    def test_blank_comment_is_rejected(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post(self.list_url, {'content': '   '}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('content', response.data)
+
+    def test_comment_on_missing_post_returns_404(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post('/api/posts/99999/comments/', {'content': 'Hi'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_other_user_cannot_edit_comment(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.patch(self.detail_url, {'content': 'Hacked'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, 'Bob comment')
+
+    def test_author_can_edit_comment(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.patch(self.detail_url, {'content': 'Edited'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, 'Edited')
+
+    def test_post_owner_cannot_delete_someone_elses_comment(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Comment.objects.filter(pk=self.comment.pk).exists())
+
+    def test_comment_author_can_delete_comment(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Comment.objects.filter(pk=self.comment.pk).exists())
+
+
+class LikeTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='Alice post', content='x')
+        self.url = f'/api/posts/{self.post.pk}/like/'
+
+    def test_like_requires_login(self):
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_like_creates_a_like(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data, {'liked': True, 'likes_count': 1})
+
+    def test_liking_twice_keeps_one_like(self):
+        self.client.force_authenticate(user=self.bob)
+        self.client.post(self.url)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['likes_count'], 1)
+        self.assertEqual(Like.objects.filter(post=self.post, user=self.bob).count(), 1)
+
+    def test_unlike_removes_only_own_like(self):
+        Like.objects.create(post=self.post, user=self.alice)
+        Like.objects.create(post=self.post, user=self.bob)
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {'liked': False, 'likes_count': 1})
+        self.assertTrue(Like.objects.filter(post=self.post, user=self.alice).exists())
+
+    def test_unliking_when_not_liked_is_fine(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['likes_count'], 0)
+
+    def test_like_on_missing_post_returns_404(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.post('/api/posts/99999/like/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class PostCountTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='Counted', content='x')
+        Like.objects.create(post=self.post, user=self.alice)
+        Like.objects.create(post=self.post, user=self.bob)
+        Comment.objects.create(post=self.post, author=self.alice, content='one')
+        Comment.objects.create(post=self.post, author=self.bob, content='two')
+        self.url = f'/api/posts/{self.post.pk}/'
+
+    def test_counts_and_is_liked_for_a_user_who_liked(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.get(self.url)
+        self.assertEqual(response.data['likes_count'], 2)
+        self.assertEqual(response.data['comments_count'], 2)
+        self.assertTrue(response.data['is_liked'])
+
+    def test_is_liked_is_false_for_user_who_did_not_like(self):
+        self.client.force_authenticate(user=self.carol)
+        response = self.client.get(self.url)
+        self.assertFalse(response.data['is_liked'])
+
+    def test_is_liked_is_false_for_anonymous(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.data['likes_count'], 2)
+        self.assertFalse(response.data['is_liked'])
+
+    def test_new_post_response_has_zero_counts(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post('/api/posts/', {'title': 'New', 'content': 'x'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['likes_count'], 0)
+        self.assertEqual(response.data['comments_count'], 0)
+        self.assertFalse(response.data['is_liked'])
+
+    def test_list_query_count_does_not_grow_with_more_posts(self):
+        def queries_for_list():
+            with CaptureQueriesContext(connection) as context:
+                self.client.get('/api/posts/')
+            return len(context)
+
+        before = queries_for_list()
+        for i in range(5):
+            extra = Post.objects.create(author=self.bob, title=f'Extra {i}', content='x')
+            Like.objects.create(post=extra, user=self.alice)
+            Comment.objects.create(post=extra, author=self.carol, content='hi')
+        after = queries_for_list()
+        self.assertEqual(before, after)
+
+    def test_posts_are_listed_newest_first(self):
+        newer = Post.objects.create(author=self.bob, title='Newer', content='x')
+        response = self.client.get('/api/posts/')
+        ids = [post['id'] for post in response.data['results']]
+        self.assertEqual(ids, [newer.pk, self.post.pk])

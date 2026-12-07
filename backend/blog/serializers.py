@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
-from .models import Category, Post, Profile
+from .models import Category, Comment, Post, Profile
 
 MAX_IMAGE_SIZE = 2 * 1024 * 1024  # 2 MB
 ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -46,6 +46,9 @@ class PostSerializer(serializers.ModelSerializer):
     author = serializers.ReadOnlyField(source='author.username')
     author_id = serializers.ReadOnlyField(source='author.id')
     category_name = serializers.SerializerMethodField()
+    likes_count = serializers.SerializerMethodField()
+    comments_count = serializers.SerializerMethodField()
+    is_liked = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -55,6 +58,9 @@ class PostSerializer(serializers.ModelSerializer):
             'author_id',
             'category',
             'category_name',
+            'likes_count',
+            'comments_count',
+            'is_liked',
             'title',
             'content',
             'image',
@@ -67,7 +73,25 @@ class PostSerializer(serializers.ModelSerializer):
         if obj.category:
             return obj.category.name
         return None
+    
+    def get_likes_count(self, obj):
+        if hasattr(obj, 'likes_count'):
+            return obj.likes_count
+        return obj.likes.count()
 
+    def get_comments_count(self, obj):
+        if hasattr(obj, 'comments_count'):
+            return obj.comments_count
+        return obj.comments.count()
+
+    def get_is_liked(self, obj):
+        if hasattr(obj, 'is_liked'):
+            return obj.is_liked
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            return obj.likes.filter(user=request.user).exists()
+        return False
+    
     def validate_image(self, value):
         if value is None:
             return value
@@ -77,3 +101,12 @@ class PostSerializer(serializers.ModelSerializer):
         if content_type not in ALLOWED_IMAGE_TYPES:
             raise serializers.ValidationError('Only JPEG, PNG and WebP images are allowed.')
         return value
+
+class CommentSerializer(serializers.ModelSerializer):
+    author = serializers.ReadOnlyField(source='author.username')
+    author_id = serializers.ReadOnlyField(source='author.id')
+
+    class Meta:
+        model = Comment
+        fields = ['id', 'post', 'author', 'author_id', 'content', 'created_at']
+        read_only_fields = ['post', 'created_at']
