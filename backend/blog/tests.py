@@ -594,3 +594,189 @@ class FeedTests(APITestCase):
         self.assertEqual(post['likes_count'], 1)
         self.assertEqual(post['comments_count'], 0)
         self.assertTrue(post['is_liked'])
+
+
+class PostFilterTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.tech = Category.objects.create(name='Tech')
+        self.travel = Category.objects.create(name='Travel')
+        self.p1 = Post.objects.create(
+            author=self.alice, title='Quokka facts',
+            content='A small marsupial', category=self.tech,
+        )
+        self.p2 = Post.objects.create(
+            author=self.alice, title='Travel notes',
+            content='We saw a QUOKKA on the island', category=self.travel,
+        )
+        self.p3 = Post.objects.create(
+            author=self.bob, title='Cooking pasta', content='Boil water first',
+        )
+        self.p4 = Post.objects.create(
+            author=self.bob, title='Island trip', content='Photos', category=self.travel,
+        )
+
+    def get_ids(self, **params):
+        response = self.client.get('/api/posts/', params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [post['id'] for post in response.data['results']]
+
+    # Search
+    def test_search_matches_title(self):
+        self.assertCountEqual(self.get_ids(search='pasta'), [self.p3.pk])
+
+    def test_search_matches_content(self):
+        self.assertCountEqual(self.get_ids(search='marsupial'), [self.p1.pk])
+
+    def test_search_is_case_insensitive(self):
+        self.assertCountEqual(self.get_ids(search='quokka'), [self.p1.pk, self.p2.pk])
+
+    def test_search_with_no_matches_returns_empty_list(self):
+        self.assertEqual(self.get_ids(search='zzzznotfound'), [])
+
+    def test_blank_search_returns_all_posts(self):
+        all_ids = [self.p1.pk, self.p2.pk, self.p3.pk, self.p4.pk]
+        self.assertCountEqual(self.get_ids(search='   '), all_ids)
+
+    def test_search_with_special_characters_is_safe(self):
+        self.assertEqual(self.get_ids(search="' OR 1=1 --"), [])
+        self.assertEqual(self.get_ids(search='%'), [])
+
+    # Author filter
+    def test_filter_by_author(self):
+        self.assertCountEqual(self.get_ids(author='alice'), [self.p1.pk, self.p2.pk])
+
+    def test_unknown_author_returns_empty_list(self):
+        self.assertEqual(self.get_ids(author='nobody_here'), [])
+
+    def test_author_filter_is_case_sensitive(self):
+        self.assertEqual(self.get_ids(author='ALICE'), [])
+
+    # Category filter
+    def test_filter_by_category(self):
+        self.assertCountEqual(
+            self.get_ids(category=self.travel.pk), [self.p2.pk, self.p4.pk]
+        )
+
+    def test_unknown_category_returns_empty_list(self):
+        self.assertEqual(self.get_ids(category=99999), [])
+
+    def test_non_numeric_category_returns_400(self):
+        response = self.client.get('/api/posts/', {'category': 'abc'})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('category', response.data)
+
+    # Combined filters
+    def test_search_and_category_together(self):
+        ids = self.get_ids(search='quokka', category=self.travel.pk)
+        self.assertCountEqual(ids, [self.p2.pk])
+
+    def test_search_and_author_together(self):
+        self.assertCountEqual(self.get_ids(search='island', author='bob'), [self.p4.pk])
+
+    def test_all_three_filters_together(self):
+        ids = self.get_ids(search='quokka', category=self.travel.pk, author='alice')
+        self.assertCountEqual(ids, [self.p2.pk])
+        ids = self.get_ids(search='quokka', category=self.travel.pk, author='bob')
+        self.assertEqual(ids, [])
+
+    def test_filtered_posts_keep_counts_and_is_liked(self):
+        Like.objects.create(post=self.p2, user=self.bob)
+        Comment.objects.create(post=self.p2, author=self.alice, content='hi')
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.get(
+            '/api/posts/',
+            {'search': 'quokka', 'category': self.travel.pk, 'author': 'alice'},
+        )
+        post = response.data['results'][0]
+        self.assertEqual(post['likes_count'], 1)
+        self.assertEqual(post['comments_count'], 1)
+        self.assertTrue(post['is_liked'])
+
+    def test_filtered_list_is_paginated_and_keeps_the_filter(self):
+        for i in range(11):
+            Post.objects.create(author=self.alice, title=f'Pagetest {i}', content='pagetest body')
+        response = self.client.get('/api/posts/', {'search': 'pagetest'})
+        self.assertEqual(response.data['count'], 11)
+        self.assertEqual(len(response.data['results']), 10)
+        self.assertIn('search=pagetest', response.data['next'])
+
+    def test_filtered_results_are_newest_first(self):
+        self.assertEqual(self.get_ids(search='quokka'), [self.p2.pk, self.p1.pk])
+
+
+class CategoryAssignTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.tech = Category.objects.create(name='Tech')
+
+    def test_create_post_with_category(self):
+        self.client.force_authenticate(user=self.alice)
+        data = {'title': 't', 'content': 'c', 'category': self.tech.pk}
+        response = self.client.post('/api/posts/', data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['category'], self.tech.pk)
+        self.assertEqual(response.data['category_name'], 'Tech')
+
+    def test_create_post_without_category(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post('/api/posts/', {'title': 't', 'content': 'c'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data['category'])
+        self.assertIsNone(response.data['category_name'])
+
+    def test_unknown_category_is_rejected(self):
+        self.client.force_authenticate(user=self.alice)
+        data = {'title': 't', 'content': 'c', 'category': 99999}
+        response = self.client.post('/api/posts/', data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('category', response.data)
+
+    def test_author_can_change_and_clear_category(self):
+        post = Post.objects.create(author=self.alice, title='t', content='c')
+        self.client.force_authenticate(user=self.alice)
+        url = f'/api/posts/{post.pk}/'
+
+        response = self.client.patch(url, {'category': self.tech.pk}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        post.refresh_from_db()
+        self.assertEqual(post.category, self.tech)
+
+        response = self.client.patch(url, {'category': None}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        post.refresh_from_db()
+        self.assertIsNone(post.category)
+
+    def test_other_user_cannot_change_category(self):
+        post = Post.objects.create(author=self.alice, title='t', content='c')
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.patch(
+            f'/api/posts/{post.pk}/', {'category': self.tech.pk}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        post.refresh_from_db()
+        self.assertIsNone(post.category)
+
+    def test_empty_category_in_a_form_means_no_category(self):
+        self.client.force_authenticate(user=self.alice)
+        data = {'title': 'Form post', 'content': 'c', 'category': ''}
+        response = self.client.post('/api/posts/', data, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data['category'])
+
+    def test_deleting_a_category_keeps_its_posts(self):
+        post = Post.objects.create(
+            author=self.alice, title='t', content='c', category=self.tech
+        )
+        self.tech.delete()
+        post.refresh_from_db()
+        self.assertIsNone(post.category)
+
+    def test_category_list_is_sorted_and_not_paginated(self):
+        Category.objects.create(name='Travel')
+        response = self.client.get('/api/categories/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        names = [category['name'] for category in response.data]
+        self.assertEqual(names, ['Tech', 'Travel'])

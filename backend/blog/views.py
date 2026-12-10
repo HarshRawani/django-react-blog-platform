@@ -1,4 +1,5 @@
 from rest_framework import generics, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import (
     AllowAny,
     IsAuthenticated,
@@ -21,7 +22,7 @@ from .serializers import (
     UserSummarySerializer,
 )
 from django.contrib.auth.models import User
-from django.db.models import BooleanField, Count, Exists, OuterRef, Value
+from django.db.models import BooleanField, Count, Exists, OuterRef, Q, Value
 from django.shortcuts import get_object_or_404
 
 
@@ -91,7 +92,28 @@ class PostListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticatedOrReadOnly]
 
     def get_queryset(self):
-        return posts_with_counts(self.request.user)
+        queryset = posts_with_counts(self.request.user)
+        params = self.request.query_params
+
+        search = params.get('search', '').strip()
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search) | Q(content__icontains=search)
+            )
+
+        author = params.get('author', '').strip()
+        if author:
+            queryset = queryset.filter(author__username=author)
+
+        category = params.get('category', '').strip()
+        if category:
+            try:
+                category_id = int(category)
+            except ValueError:
+                raise ValidationError({'category': 'Category must be a number.'})
+            queryset = queryset.filter(category_id=category_id)
+
+        return queryset
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
