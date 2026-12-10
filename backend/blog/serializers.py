@@ -110,3 +110,35 @@ class CommentSerializer(serializers.ModelSerializer):
         model = Comment
         fields = ['id', 'post', 'author', 'author_id', 'content', 'created_at']
         read_only_fields = ['post', 'created_at']
+
+
+class AuthorProfileSerializer(serializers.ModelSerializer):
+    bio = serializers.SerializerMethodField()
+    posts_count = serializers.IntegerField(read_only=True)
+    followers_count = serializers.IntegerField(read_only=True)
+    following_count = serializers.IntegerField(read_only=True)
+    is_following = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'username',
+            'bio',
+            'date_joined',
+            'posts_count',
+            'followers_count',
+            'following_count',
+            'is_following',
+        ]
+
+    def get_bio(self, obj):
+        profile = getattr(obj, 'profile', None)
+        if profile:
+            return profile.bio
+        return ''
+
+class UserSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username']

@@ -5,14 +5,14 @@ import tempfile
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Category, Comment, Like, Post, Profile
+from .models import Category, Comment, Follow, Like, Post, Profile
 
 
 class AuthTests(APITestCase):
@@ -383,3 +383,214 @@ class PostCountTests(APITestCase):
         response = self.client.get('/api/posts/')
         ids = [post['id'] for post in response.data['results']]
         self.assertEqual(ids, [newer.pk, self.post.pk])
+
+
+class FollowTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+        self.url = '/api/users/bob/follow/'
+
+    def test_follow_requires_login(self):
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_follow_creates_follow(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data, {'following': True, 'followers_count': 1})
+
+    def test_following_twice_keeps_one_follow(self):
+        self.client.force_authenticate(user=self.alice)
+        self.client.post(self.url)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['followers_count'], 1)
+        self.assertEqual(Follow.objects.filter(follower=self.alice, followed=self.bob).count(), 1)
+
+    def test_cannot_follow_yourself(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Follow.objects.count(), 0)
+
+    def test_follow_unknown_user_returns_404(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post('/api/users/nobody_here/follow/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unfollow_removes_only_own_follow(self):
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+        Follow.objects.create(follower=self.carol, followed=self.bob)
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {'following': False, 'followers_count': 1})
+        self.assertTrue(Follow.objects.filter(follower=self.carol, followed=self.bob).exists())
+
+    def test_unfollowing_when_not_following_is_fine(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['followers_count'], 0)
+
+    def test_database_rejects_duplicate_follow(self):
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Follow.objects.create(follower=self.alice, followed=self.bob)
+        self.assertEqual(Follow.objects.count(), 1)
+
+
+class AuthorProfileTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', email='alice@example.com', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+        self.dave = User.objects.create_user(username='dave', password='DavePass#2026')
+        Post.objects.create(author=self.alice, title='One', content='x')
+        Post.objects.create(author=self.alice, title='Two', content='x')
+        Follow.objects.create(follower=self.bob, followed=self.alice)
+        Follow.objects.create(follower=self.carol, followed=self.alice)
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+        self.url = '/api/users/alice/'
+
+    def test_profile_counts(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['posts_count'], 2)
+        self.assertEqual(response.data['followers_count'], 2)
+        self.assertEqual(response.data['following_count'], 1)
+
+    def test_is_following_true_for_a_follower(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.get(self.url)
+        self.assertTrue(response.data['is_following'])
+
+    def test_is_following_false_for_a_non_follower(self):
+        self.client.force_authenticate(user=self.dave)
+        response = self.client.get(self.url)
+        self.assertFalse(response.data['is_following'])
+
+    def test_is_following_false_for_anonymous(self):
+        response = self.client.get(self.url)
+        self.assertFalse(response.data['is_following'])
+
+    def test_profile_has_no_private_fields(self):
+        response = self.client.get(self.url)
+        self.assertNotIn('email', response.data)
+        self.assertNotIn('password', response.data)
+
+    def test_unknown_profile_returns_404(self):
+        response = self.client.get('/api/users/nobody_here/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_bio_is_empty_when_user_has_no_profile_row(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.data['bio'], '')
+
+
+class FollowListTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', email='alice@example.com', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+        Follow.objects.create(follower=self.carol, followed=self.alice)
+        Follow.objects.create(follower=self.bob, followed=self.alice)
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+
+    def test_followers_list(self):
+        response = self.client.get('/api/users/alice/followers/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = [user['username'] for user in response.data['results']]
+        self.assertEqual(usernames, ['bob', 'carol'])
+
+    def test_following_list(self):
+        response = self.client.get('/api/users/alice/following/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = [user['username'] for user in response.data['results']]
+        self.assertEqual(usernames, ['bob'])
+
+    def test_list_entries_only_have_id_and_username(self):
+        response = self.client.get('/api/users/alice/followers/')
+        self.assertEqual(set(response.data['results'][0].keys()), {'id', 'username'})
+
+    def test_followers_of_unknown_user_returns_404(self):
+        response = self.client.get('/api/users/nobody_here/followers/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_following_of_unknown_user_returns_404(self):
+        response = self.client.get('/api/users/nobody_here/following/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class AuthorPostsTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        Post.objects.create(author=self.alice, title='Alice one', content='x')
+        Post.objects.create(author=self.alice, title='Alice two', content='x')
+        Post.objects.create(author=self.bob, title='Bob one', content='x')
+
+    def test_only_the_authors_posts_are_listed(self):
+        response = self.client.get('/api/users/alice/posts/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+        for post in response.data['results']:
+            self.assertEqual(post['author'], 'alice')
+
+    def test_posts_of_unknown_user_returns_404(self):
+        response = self.client.get('/api/users/nobody_here/posts/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class FeedTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+        self.post_alice = Post.objects.create(author=self.alice, title='Alice post', content='x')
+        self.post_bob = Post.objects.create(author=self.bob, title='Bob post', content='x')
+        self.post_carol = Post.objects.create(author=self.carol, title='Carol post', content='x')
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+
+    def feed_ids(self):
+        response = self.client.get('/api/feed/')
+        return [post['id'] for post in response.data['results']]
+
+    def test_feed_requires_login(self):
+        response = self.client.get('/api/feed/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_feed_contains_only_followed_authors_posts(self):
+        self.client.force_authenticate(user=self.alice)
+        self.assertEqual(self.feed_ids(), [self.post_bob.pk])
+
+    def test_own_posts_are_not_in_the_feed(self):
+        self.client.force_authenticate(user=self.alice)
+        self.assertNotIn(self.post_alice.pk, self.feed_ids())
+
+    def test_feed_is_empty_when_following_nobody(self):
+        self.client.force_authenticate(user=self.carol)
+        self.assertEqual(self.feed_ids(), [])
+
+    def test_feed_is_newest_first(self):
+        newer = Post.objects.create(author=self.bob, title='Newer bob', content='x')
+        self.client.force_authenticate(user=self.alice)
+        self.assertEqual(self.feed_ids(), [newer.pk, self.post_bob.pk])
+
+    def test_unfollowing_removes_posts_from_the_feed(self):
+        Follow.objects.filter(follower=self.alice, followed=self.bob).delete()
+        self.client.force_authenticate(user=self.alice)
+        self.assertEqual(self.feed_ids(), [])
+
+    def test_feed_posts_include_counts_and_is_liked(self):
+        Like.objects.create(post=self.post_bob, user=self.alice)
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.get('/api/feed/')
+        post = response.data['results'][0]
+        self.assertEqual(post['likes_count'], 1)
+        self.assertEqual(post['comments_count'], 0)
+        self.assertTrue(post['is_liked'])

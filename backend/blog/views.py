@@ -9,16 +9,18 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Category, Comment, Like, Post
+from .models import Category, Comment, Follow, Like, Post
 from .permissions import IsAuthorOrReadOnly
 from .serializers import (
+    AuthorProfileSerializer,
     CategorySerializer,
     CommentSerializer,
     PostSerializer,
     RegisterSerializer,
     UserSerializer,
+    UserSummarySerializer,
 )
-
+from django.contrib.auth.models import User
 from django.db.models import BooleanField, Count, Exists, OuterRef, Value
 from django.shortcuts import get_object_or_404
 
@@ -37,6 +39,18 @@ def posts_with_counts(user):
         liked_by_user = Like.objects.filter(post=OuterRef('pk'), user=user)
         return queryset.annotate(is_liked=Exists(liked_by_user))
     return queryset.annotate(is_liked=Value(False, output_field=BooleanField()))
+
+def users_with_counts(user):
+    """Users with posts_count, followers_count, following_count and is_following."""
+    queryset = User.objects.select_related('profile').annotate(
+        posts_count=Count('posts', distinct=True),
+        followers_count=Count('followers', distinct=True),
+        following_count=Count('following', distinct=True),
+    )
+    if user.is_authenticated:
+        followed_by_user = Follow.objects.filter(follower=user, followed=OuterRef('pk'))
+        return queryset.annotate(is_following=Exists(followed_by_user))
+    return queryset.annotate(is_following=Value(False, output_field=BooleanField()))
 
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
@@ -136,3 +150,73 @@ class PostLikeView(APIView):
             {'liked': False, 'likes_count': post.likes.count()},
             status=status.HTTP_200_OK,
         )
+
+class FollowView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, username):
+        target = get_object_or_404(User, username=username)
+        if target == request.user:
+            return Response(
+                {'detail': 'You cannot follow yourself.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        _, created = Follow.objects.get_or_create(
+            follower=request.user, followed=target
+        )
+        return Response(
+            {'following': True, 'followers_count': target.followers.count()},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def delete(self, request, username):
+        target = get_object_or_404(User, username=username)
+        Follow.objects.filter(follower=request.user, followed=target).delete()
+        return Response(
+            {'following': False, 'followers_count': target.followers.count()},
+            status=status.HTTP_200_OK,
+        )
+
+class AuthorProfileView(generics.RetrieveAPIView):
+    serializer_class = AuthorProfileSerializer
+    permission_classes = [AllowAny]
+    lookup_field = 'username'
+
+    def get_queryset(self):
+        return users_with_counts(self.request.user)
+
+
+class FollowersListView(generics.ListAPIView):
+    serializer_class = UserSummarySerializer
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        author = get_object_or_404(User, username=self.kwargs['username'])
+        return User.objects.filter(following__followed=author).order_by('username')
+
+
+class FollowingListView(generics.ListAPIView):
+    serializer_class = UserSummarySerializer
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        author = get_object_or_404(User, username=self.kwargs['username'])
+        return User.objects.filter(followers__follower=author).order_by('username')
+
+class AuthorPostsView(generics.ListAPIView):
+    serializer_class = PostSerializer
+    permission_classes = [AllowAny]
+
+    def get_queryset(self):
+        author = get_object_or_404(User, username=self.kwargs['username'])
+        return posts_with_counts(self.request.user).filter(author=author)
+
+class FeedView(generics.ListAPIView):
+    serializer_class = PostSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        followed_authors = Follow.objects.filter(
+            follower=self.request.user
+        ).values('followed')
+        return posts_with_counts(self.request.user).filter(author__in=followed_authors)
