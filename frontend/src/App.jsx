@@ -5,8 +5,8 @@ import CreatePostPage from './pages/CreatePostPage.jsx'
 import HomePage from './pages/HomePage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import NotFoundPage from './pages/NotFoundPage.jsx'
+import PostDetailPage from './pages/PostDetailPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
-
 
 function App() {
   return (
@@ -23,6 +23,7 @@ function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="/posts/:id" element={<PostDetailPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

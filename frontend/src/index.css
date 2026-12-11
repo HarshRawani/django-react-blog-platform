@@ -189,3 +189,25 @@ select {
   color: var(--color-muted);
   font-size: 0.9rem;
 }
+
+.post-image {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  margin: 0 0 1rem;
+}
+
+/* pre-wrap keeps the author's line breaks; anywhere stops long words overflowing */
+.post-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 1rem;
+}
+
+.back-link {
+  display: inline-block;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
