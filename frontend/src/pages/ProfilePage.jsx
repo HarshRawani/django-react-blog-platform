@@ -3,9 +3,12 @@ import { Link, useParams } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
 import PostList from '../components/PostList.jsx'
 import { formatMonthYear } from '../utils/format.js'
+import FollowButton from '../components/FollowButton.jsx'
+import { useAuth } from '../context/authContext.js'
 
 function ProfilePage() {
   const { username } = useParams()
+  const { user, loading: authLoading } = useAuth()
   // We remember which username the answer belongs to.
   const [result, setResult] = useState({ username: null, profile: null, problem: null })
 
@@ -34,6 +37,18 @@ function ProfilePage() {
       cancelled = true
     }
   }, [username])
+
+  // The button tells us the server's answer, and we update the profile.
+  function handleFollowChange(data) {
+    setResult((current) => ({
+      ...current,
+      profile: {
+        ...current.profile,
+        is_following: data.following,
+        followers_count: data.followers_count,
+      },
+    }))
+  }
 
   if (result.username !== username) {
     return <p>Loading...</p>
@@ -79,6 +94,15 @@ function ProfilePage() {
             <strong>{profile.following_count}</strong> following
           </span>
         </p>
+        {!authLoading && (!user || user.id !== profile.id) && (
+          <div className="profile-actions">
+            <FollowButton
+              username={profile.username}
+              following={profile.is_following}
+              onChange={handleFollowChange}
+            />
+          </div>
+        )}
       </section>
 
       <h2>Posts by {profile.username}</h2>
