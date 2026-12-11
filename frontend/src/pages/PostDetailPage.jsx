@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
 import CommentsSection from '../components/CommentsSection.jsx'
-import PostMeta from '../components/PostMeta.jsx'
 import LikeButton from '../components/LikeButton.jsx'
+import PostMeta from '../components/PostMeta.jsx'
+import { useAuth } from '../context/authContext.js'
 
 function PostDetailPage() {
   const { id } = useParams()
+  const { user } = useAuth()
+  const navigate = useNavigate()
   // We remember which post id the answer belongs to.
   const [result, setResult] = useState({ id: null, post: null, problem: null })
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -31,6 +36,25 @@ function PostDetailPage() {
       cancelled = true
     }
   }, [id])
+
+  async function handleDelete() {
+    if (
+      !window.confirm(
+        'Delete this post? Its comments and likes will be deleted too.',
+      )
+    ) {
+      return
+    }
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/api/posts/${id}/`)
+      navigate('/')
+    } catch {
+      setDeleteError('Could not delete the post. Please try again.')
+      setDeleting(false)
+    }
+  }
 
   // The stored answer is for a different post, so we are still loading.
   if (result.id !== id) {
@@ -57,6 +81,7 @@ function PostDetailPage() {
   }
 
   const { post } = result
+  const isAuthor = user && user.id === post.author_id
 
   return (
     <>
@@ -78,6 +103,28 @@ function PostDetailPage() {
             initialCount={post.likes_count}
           />
         </div>
+
+        {isAuthor && (
+          <div className="post-owner-actions">
+            <Link to={`/posts/${post.id}/edit`} className="btn btn-secondary">
+              Edit
+            </Link>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={handleDelete}
+              disabled={deleting}
+            >
+              {deleting ? 'Deleting...' : 'Delete'}
+            </button>
+          </div>
+        )}
+
+        {deleteError && (
+          <p className="error-message" role="alert">
+            {deleteError}
+          </p>
+        )}
       </article>
 
       <CommentsSection key={post.id} postId={post.id} />
