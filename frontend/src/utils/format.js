@@ -11,3 +11,11 @@ export function formatDate(isoString) {
 export function pluralize(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`
 }
+
+// 2026-12-11T10:30:00Z  ->  "December 2026"
+export function formatMonthYear(isoString) {
+  return new Date(isoString).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'long',
+  })
+}

@@ -8,6 +8,7 @@ import NotFoundPage from './pages/NotFoundPage.jsx'
 import PostDetailPage from './pages/PostDetailPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import EditPostPage from './pages/EditPostPage.jsx'
+import ProfilePage from './pages/ProfilePage.jsx'
 
 function App() {
   return (
@@ -33,6 +34,7 @@ function App() {
           }
         />
         <Route path="/posts/:id" element={<PostDetailPage />} />
+        <Route path="/users/:username" element={<ProfilePage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

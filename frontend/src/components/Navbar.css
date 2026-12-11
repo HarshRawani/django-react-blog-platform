@@ -55,3 +55,8 @@
 .navbar-button:hover {
   color: var(--color-text);
 }
+
+.navbar-links a.navbar-user {
+  color: var(--color-text);
+  font-weight: 600;
+}

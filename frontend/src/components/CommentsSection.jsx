@@ -207,7 +207,12 @@ function CommentsSection({ postId }) {
         {comments.map((comment) => (
           <li key={comment.id} className="comment">
             <div className="comment-header">
-              <span className="comment-author">{comment.author}</span>
+              <Link
+                to={`/users/${encodeURIComponent(comment.author)}`}
+                className="comment-author"
+              >
+                {comment.author}
+              </Link>
               <span>{formatDate(comment.created_at)}</span>
               {user && user.id === comment.author_id && (
                 <button
