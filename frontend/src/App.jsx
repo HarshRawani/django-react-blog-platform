@@ -9,6 +9,7 @@ import PostDetailPage from './pages/PostDetailPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import EditPostPage from './pages/EditPostPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
+import FeedPage from './pages/FeedPage.jsx'
 
 function App() {
   return (
@@ -22,6 +23,14 @@ function App() {
           element={
             <ProtectedRoute>
               <CreatePostPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/feed"
+          element={
+            <ProtectedRoute>
+              <FeedPage />
             </ProtectedRoute>
           }
         />

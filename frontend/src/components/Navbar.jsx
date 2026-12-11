@@ -24,6 +24,7 @@ function Navbar() {
           {!loading && user && (
             <>
               <NavLink to="/posts/new">Create post</NavLink>
+              <NavLink to="/feed">Feed</NavLink>
               <Link
                 to={`/users/${encodeURIComponent(user.username)}`}
                 className="navbar-user"
