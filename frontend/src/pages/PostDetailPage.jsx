@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
+import CommentsSection from '../components/CommentsSection.jsx'
 import PostMeta from '../components/PostMeta.jsx'
 import { pluralize } from '../utils/format.js'
 
@@ -58,21 +59,22 @@ function PostDetailPage() {
   const { post } = result
 
   return (
-    <article className="card">
-      <Link to="/" className="back-link">
-        ← Back to all posts
-      </Link>
-      <h1>{post.title}</h1>
-      <PostMeta post={post} />
-      {post.image && (
-        <img className="post-image" src={post.image} alt={post.title} />
-      )}
-      <p className="post-content">{post.content}</p>
-      <p className="post-stats">
-        {pluralize(post.likes_count, 'like')} ·{' '}
-        {pluralize(post.comments_count, 'comment')}
-      </p>
-    </article>
+    <>
+      <article className="card">
+        <Link to="/" className="back-link">
+          ← Back to all posts
+        </Link>
+        <h1>{post.title}</h1>
+        <PostMeta post={post} />
+        {post.image && (
+          <img className="post-image" src={post.image} alt={post.title} />
+        )}
+        <p className="post-content">{post.content}</p>
+        <p className="post-stats">{pluralize(post.likes_count, 'like')}</p>
+      </article>
+
+      <CommentsSection key={post.id} postId={post.id} />
+    </>
   )
 }
 
