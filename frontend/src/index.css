@@ -242,3 +242,10 @@ select {
 .link-button.danger {
   color: var(--color-danger);
 }
+
+.post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}

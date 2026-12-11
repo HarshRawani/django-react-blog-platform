@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
 import CommentsSection from '../components/CommentsSection.jsx'
 import PostMeta from '../components/PostMeta.jsx'
-import { pluralize } from '../utils/format.js'
+import LikeButton from '../components/LikeButton.jsx'
 
 function PostDetailPage() {
   const { id } = useParams()
@@ -70,7 +70,14 @@ function PostDetailPage() {
           <img className="post-image" src={post.image} alt={post.title} />
         )}
         <p className="post-content">{post.content}</p>
-        <p className="post-stats">{pluralize(post.likes_count, 'like')}</p>
+        <div className="post-actions">
+          <LikeButton
+            key={post.id}
+            postId={post.id}
+            initialLiked={post.is_liked}
+            initialCount={post.likes_count}
+          />
+        </div>
       </article>
 
       <CommentsSection key={post.id} postId={post.id} />
