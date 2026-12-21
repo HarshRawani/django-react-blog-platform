@@ -109,6 +109,7 @@ function ProfilePage() {
       <PostList
         key={profile.username}
         path={`/api/users/${encodeURIComponent(profile.username)}/posts/`}
+        emptyTitle="No posts yet"
         emptyMessage="This author has not written any posts yet."
       />
     </>

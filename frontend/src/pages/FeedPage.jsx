@@ -8,9 +8,10 @@ function FeedPage() {
       <p className="page-note">Posts from the authors you follow.</p>
       <PostList
         path="/api/feed/"
+        emptyTitle="Your feed is empty"
         emptyMessage={
           <>
-            Nothing here yet. Follow some authors to see their posts.{' '}
+            Follow some authors to see their posts here.{' '}
             <Link to="/">Browse all posts</Link>
           </>
         }
