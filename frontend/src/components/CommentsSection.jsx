@@ -3,10 +3,11 @@ import { Link, useLocation } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
 import { getFieldErrors } from '../api/formErrors.js'
 import { useAuth } from '../context/authContext.js'
+import { useToast } from '../context/toastContext.js'
 import { formatDate } from '../utils/format.js'
-import FormField from './FormField.jsx'
 import EmptyState from './EmptyState.jsx'
 import ErrorMessage from './ErrorMessage.jsx'
+import FormField from './FormField.jsx'
 import Loading from './Loading.jsx'
 import './CommentsSection.css'
 
@@ -37,6 +38,7 @@ async function fetchPages(postId, upTo) {
 
 function CommentsSection({ postId }) {
   const { user, isAuthenticated } = useAuth()
+  const { showToast } = useToast()
   const location = useLocation()
   const [comments, setComments] = useState([])
   const [total, setTotal] = useState(0)
@@ -47,7 +49,6 @@ function CommentsSection({ postId }) {
   const [failed, setFailed] = useState(false)
   // Adding 1 to this makes the loading effect run again ("Try again").
   const [attempt, setAttempt] = useState(0)
-  const [actionError, setActionError] = useState('')
   const [text, setText] = useState('')
   const [fieldError, setFieldError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -94,7 +95,6 @@ function CommentsSection({ postId }) {
   }
 
   async function handleLoadMore() {
-    setActionError('')
     setLoadingMore(true)
     try {
       const nextPage = pagesLoaded + 1
@@ -106,7 +106,7 @@ function CommentsSection({ postId }) {
       setHasMore(data.next !== null)
       setPagesLoaded(nextPage)
     } catch {
-      setActionError('Could not load more comments. Please try again.')
+      showToast('Could not load more comments. Please try again.', 'error')
     } finally {
       setLoadingMore(false)
     }
@@ -115,7 +115,6 @@ function CommentsSection({ postId }) {
   async function handleSubmit(event) {
     event.preventDefault()
     setFieldError('')
-    setActionError('')
 
     if (!text.trim()) {
       setFieldError('Please write a comment.')
@@ -130,14 +129,15 @@ function CommentsSection({ postId }) {
       setComments((current) => mergeComments(current, [comment]))
       setTotal((current) => current + 1)
       setText('')
+      showToast('Comment added.')
     } catch (err) {
       const errors = getFieldErrors(err)
       if (errors.content) {
         setFieldError(errors.content)
       } else if (err instanceof ApiError && err.status === 401) {
-        setActionError('Your session has expired. Please log in again.')
+        showToast('Your session has expired. Please log in again.', 'error')
       } else {
-        setActionError('Could not post your comment. Please try again.')
+        showToast('Could not post your comment. Please try again.', 'error')
       }
     } finally {
       setSubmitting(false)
@@ -148,15 +148,15 @@ function CommentsSection({ postId }) {
     if (!window.confirm('Delete this comment?')) {
       return
     }
-    setActionError('')
     try {
       await api.delete(`/api/comments/${commentId}/`)
     } catch {
-      setActionError('Could not delete the comment. Please try again.')
+      showToast('Could not delete the comment. Please try again.', 'error')
       return
     }
     setComments((current) => current.filter((c) => c.id !== commentId))
     setTotal((current) => current - 1)
+    showToast('Comment deleted.')
 
     // Pages can shift after a delete, so reload the ones we have shown.
     if (hasMore) {
@@ -193,12 +193,6 @@ function CommentsSection({ postId }) {
             Log in
           </Link>{' '}
           to leave a comment.
-        </p>
-      )}
-
-      {actionError && (
-        <p className="error-message" role="alert">
-          {actionError}
         </p>
       )}
 

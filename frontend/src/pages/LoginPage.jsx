@@ -3,10 +3,12 @@ import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ApiError } from '../api/client.js'
 import { useAuth } from '../context/authContext.js'
 import Loading from '../components/Loading.jsx'
+import { useToast } from '../context/toastContext.js'
 
 function LoginPage() {
   const { isAuthenticated, loading, login } = useAuth()
   const location = useLocation()
+  const { showToast } = useToast()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -28,7 +30,8 @@ function LoginPage() {
     setError('')
     setSubmitting(true)
     try {
-      await login(username.trim(), password)
+      const me = await login(username.trim(), password)
+      showToast(`Welcome back, ${me.username}!`)
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError('Incorrect username or password.')

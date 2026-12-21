@@ -5,10 +5,12 @@ import { getFieldErrors } from '../api/formErrors.js'
 import FormField from '../components/FormField.jsx'
 import { useAuth } from '../context/authContext.js'
 import Loading from '../components/Loading.jsx'
+import { useToast } from '../context/toastContext.js'
 
 function RegisterPage() {
   const { isAuthenticated, loading, login } = useAuth()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -46,8 +48,10 @@ function RegisterPage() {
       )
       try {
         await login(cleanUsername, password)
+        showToast(`Welcome, ${cleanUsername}! Your account has been created.`)
       } catch {
         // The account exists, but the automatic login failed.
+        showToast('Your account was created. Please log in.')
         navigate('/login', { replace: true })
       }
     } catch (err) {

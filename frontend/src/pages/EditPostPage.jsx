@@ -6,11 +6,13 @@ import NotFoundMessage from '../components/NotFoundMessage.jsx'
 import PostForm from '../components/PostForm.jsx'
 import { useAuth } from '../context/authContext.js'
 import { useApiGet } from '../hooks/useApiGet.js'
+import { useToast } from '../context/toastContext.js'
 
 function EditPostPage() {
   const { id } = useParams()
   const { user } = useAuth()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const {
     data: post,
     loading,
@@ -55,6 +57,7 @@ function EditPostPage() {
 
   async function handleSave(formData) {
     await api.patch(`/api/posts/${post.id}/`, formData)
+    showToast('Post updated.')
     navigate(`/posts/${post.id}`)
   }
 

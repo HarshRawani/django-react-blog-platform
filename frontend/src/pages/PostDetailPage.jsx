@@ -9,11 +9,13 @@ import NotFoundMessage from '../components/NotFoundMessage.jsx'
 import PostMeta from '../components/PostMeta.jsx'
 import { useAuth } from '../context/authContext.js'
 import { useApiGet } from '../hooks/useApiGet.js'
+import { useToast } from '../context/toastContext.js'
 
 function PostDetailPage() {
   const { id } = useParams()
   const { user } = useAuth()
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const {
     data: post,
     loading,
@@ -22,7 +24,6 @@ function PostDetailPage() {
     retry,
   } = useApiGet(`/api/posts/${id}/`)
   const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState('')
 
   async function handleDelete() {
     if (
@@ -33,12 +34,12 @@ function PostDetailPage() {
       return
     }
     setDeleting(true)
-    setDeleteError('')
     try {
       await api.delete(`/api/posts/${id}/`)
+      showToast('Post deleted.')
       navigate('/')
     } catch {
-      setDeleteError('Could not delete the post. Please try again.')
+      showToast('Could not delete the post. Please try again.', 'error')
       setDeleting(false)
     }
   }
@@ -103,11 +104,7 @@ function PostDetailPage() {
           </div>
         )}
 
-        {deleteError && (
-          <p className="error-message" role="alert">
-            {deleteError}
-          </p>
-        )}
+
       </article>
 
       <CommentsSection key={post.id} postId={post.id} />

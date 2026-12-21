@@ -1,13 +1,16 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/authContext.js'
 import './Navbar.css'
+import { useToast } from '../context/toastContext.js'
 
 function Navbar() {
   const { user, loading, logout } = useAuth()
   const navigate = useNavigate()
+  const { showToast } = useToast()
 
   async function handleLogout() {
     await logout()
+    showToast('You have been logged out.')
     navigate('/')
   }
 
