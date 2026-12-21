@@ -2,10 +2,21 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, api } from '../api/client.js'
 import { getFieldErrors } from '../api/formErrors.js'
+import { useFieldErrors } from '../hooks/useFieldErrors.js'
+import { focusFirstError } from '../utils/validation.js'
 import FormField from './FormField.jsx'
 
 const MAX_IMAGE_SIZE = 2 * 1024 * 1024 // 2 MB, the same limit as the backend
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const TITLE_MAX = 200 // the same limit as the backend
+
+// The form's fields in screen order: [errorKey, elementId]
+const FIELDS = [
+  ['title', 'title'],
+  ['content', 'content'],
+  ['category', 'category'],
+  ['image', 'image'],
+]
 
 // Used by the create page and the edit page.
 // `post` is given only when editing. `onSave(formData)` sends the request.
@@ -19,7 +30,7 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
   const [removeImage, setRemoveImage] = useState(false)
   const [categories, setCategories] = useState([])
   const [categoriesFailed, setCategoriesFailed] = useState(false)
-  const [fieldErrors, setFieldErrors] = useState({})
+  const { fieldErrors, setFieldErrors, clearError } = useFieldErrors()
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -67,6 +78,7 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
     }
     setFieldErrors(errors)
     if (Object.keys(errors).length > 0) {
+      focusFirstError(errors, FIELDS)
       return
     }
 
@@ -87,6 +99,7 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
       const serverErrors = getFieldErrors(err)
       if (Object.keys(serverErrors).length > 0) {
         setFieldErrors(serverErrors)
+        focusFirstError(serverErrors, FIELDS)
       } else if (err instanceof ApiError && err.status === 401) {
         setFormError('Your session has expired. Please log in again.')
       } else if (err instanceof ApiError && err.status === 403) {
@@ -109,14 +122,18 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
         </p>
       )}
 
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} noValidate>
         <FormField
           id="title"
           label="Title"
           type="text"
-          maxLength={200}
+          maxLength={TITLE_MAX}
+          hint={`${title.length} / ${TITLE_MAX} characters`}
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => {
+            setTitle(event.target.value)
+            clearError('title')
+          }}
           error={fieldErrors.title}
         />
 
@@ -126,7 +143,10 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
           multiline
           rows={10}
           value={content}
-          onChange={(event) => setContent(event.target.value)}
+          onChange={(event) => {
+            setContent(event.target.value)
+            clearError('content')
+          }}
           error={fieldErrors.content}
         />
 
@@ -135,7 +155,10 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
           <select
             id="category"
             value={categoryId}
-            onChange={(event) => setCategoryId(event.target.value)}
+            onChange={(event) => {
+              setCategoryId(event.target.value)
+              clearError('category')
+            }}
           >
             <option value="">No category</option>
             {categories.map((category) => (
@@ -177,7 +200,10 @@ function PostForm({ post, submitLabel, busyLabel, cancelTo, onSave }) {
           type="file"
           accept="image/jpeg,image/png,image/webp"
           hint="JPEG, PNG or WebP, up to 2 MB."
-          onChange={(event) => setImage(event.target.files[0] || null)}
+          onChange={(event) => {
+            setImage(event.target.files[0] || null)
+            clearError('image')
+          }}
           error={fieldErrors.image}
         />
 

@@ -180,7 +180,10 @@ function CommentsSection({ postId }) {
             multiline
             rows={3}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setText(event.target.value)
+              setFieldError('')
+            }}
             error={fieldError}
           />
           <button type="submit" className="btn" disabled={submitting}>
