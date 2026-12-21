@@ -469,3 +469,67 @@ a.btn:hover {
     animation: none;
   }
 }
+
+/* Responsive design */
+img {
+  max-width: 100%;
+}
+
+/* Let very long words wrap instead of pushing the page sideways. */
+h1,
+h2,
+h3 {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  .card {
+    padding: 1rem;
+  }
+
+  .auth-card {
+    margin: 1rem auto;
+  }
+
+  .page {
+    padding-top: 1rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .post-owner-actions,
+  .form-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* Touch screens: bigger tap targets. */
+@media (pointer: coarse) {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .like-button {
+    min-height: 44px;
+  }
+
+  .link-button,
+  .navbar-button {
+    padding: 0.5rem 0.25rem;
+  }
+
+  .navbar-links a {
+    padding: 0.5rem 0;
+  }
+}

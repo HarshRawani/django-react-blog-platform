@@ -1,15 +1,3 @@
-.navbar {
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.navbar-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 56px;
-}
-
 .navbar-brand {
   font-weight: 700;
   font-size: 1.15rem;
@@ -20,10 +8,6 @@
   text-decoration: none;
 }
 
-.navbar-links {
-  display: flex;
-  gap: 1rem;
-}
 
 .navbar-links a {
   color: var(--color-muted);
@@ -59,4 +43,33 @@
 .navbar-links a.navbar-user {
   color: var(--color-text);
   font-weight: 600;
+}
+
+.navbar {
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: 0.5rem 0;
+}
+
+.navbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  min-height: 40px;
+}
+
+.navbar-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+/* On a phone the links get their own full-width row under the brand. */
+@media (max-width: 600px) {
+  .navbar-links {
+    width: 100%;
+  }
 }
