@@ -1,79 +1,54 @@
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { ApiError, api } from '../api/client.js'
-import PostList from '../components/PostList.jsx'
-import { formatMonthYear } from '../utils/format.js'
+import { useParams } from 'react-router-dom'
+import ErrorMessage from '../components/ErrorMessage.jsx'
 import FollowButton from '../components/FollowButton.jsx'
+import Loading from '../components/Loading.jsx'
+import NotFoundMessage from '../components/NotFoundMessage.jsx'
+import PostList from '../components/PostList.jsx'
 import { useAuth } from '../context/authContext.js'
+import { useApiGet } from '../hooks/useApiGet.js'
+import { formatMonthYear } from '../utils/format.js'
 
 function ProfilePage() {
   const { username } = useParams()
   const { user, loading: authLoading } = useAuth()
-  // We remember which username the answer belongs to.
-  const [result, setResult] = useState({ username: null, profile: null, problem: null })
-
-  useEffect(() => {
-    let cancelled = false
-
-    api
-      .get(`/api/users/${encodeURIComponent(username)}/`)
-      .then((profile) => {
-        if (!cancelled) {
-          setResult({ username, profile, problem: null })
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          const notFound = err instanceof ApiError && err.status === 404
-          setResult({
-            username,
-            profile: null,
-            problem: notFound ? 'notfound' : 'error',
-          })
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [username])
+  const {
+    data: profile,
+    loading,
+    notFound,
+    failed,
+    retry,
+    setData,
+  } = useApiGet(`/api/users/${encodeURIComponent(username)}/`)
 
   // The button tells us the server's answer, and we update the profile.
   function handleFollowChange(data) {
-    setResult((current) => ({
+    setData((current) => ({
       ...current,
-      profile: {
-        ...current.profile,
-        is_following: data.following,
-        followers_count: data.followers_count,
-      },
+      is_following: data.following,
+      followers_count: data.followers_count,
     }))
   }
 
-  if (result.username !== username) {
-    return <p>Loading...</p>
+  if (loading) {
+    return <Loading label="Loading profile..." />
   }
 
-  if (result.problem === 'notfound') {
+  if (notFound) {
     return (
-      <>
-        <h1>User not found</h1>
-        <p>
-          There is no user with this name. <Link to="/">Go home</Link>
-        </p>
-      </>
+      <NotFoundMessage title="User not found">
+        There is no user with this name.
+      </NotFoundMessage>
     )
   }
 
-  if (result.problem === 'error') {
+  if (failed) {
     return (
-      <p className="error-message" role="alert">
-        Could not load this profile. Please try again.
-      </p>
+      <ErrorMessage
+        message="Could not load this profile. Check your connection and try again."
+        onRetry={retry}
+      />
     )
   }
-
-  const { profile } = result
 
   return (
     <>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ApiError } from '../api/client.js'
 import { useAuth } from '../context/authContext.js'
+import Loading from '../components/Loading.jsx'
 
 function LoginPage() {
   const { isAuthenticated, loading, login } = useAuth()
@@ -15,9 +16,8 @@ function LoginPage() {
   const redirectTo = location.state?.from?.pathname || '/'
 
   if (loading) {
-    return <p>Loading...</p>
+    return <Loading />
   }
-
   // Already logged in (or just logged in): leave the login page.
   if (isAuthenticated) {
     return <Navigate to={redirectTo} replace />

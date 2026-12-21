@@ -1,61 +1,44 @@
-import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, api } from '../api/client.js'
+import { api } from '../api/client.js'
+import ErrorMessage from '../components/ErrorMessage.jsx'
+import Loading from '../components/Loading.jsx'
+import NotFoundMessage from '../components/NotFoundMessage.jsx'
 import PostForm from '../components/PostForm.jsx'
 import { useAuth } from '../context/authContext.js'
+import { useApiGet } from '../hooks/useApiGet.js'
 
 function EditPostPage() {
   const { id } = useParams()
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [result, setResult] = useState({ id: null, post: null, problem: null })
+  const {
+    data: post,
+    loading,
+    notFound,
+    failed,
+    retry,
+  } = useApiGet(`/api/posts/${id}/`)
 
-  useEffect(() => {
-    let cancelled = false
-
-    api
-      .get(`/api/posts/${id}/`)
-      .then((post) => {
-        if (!cancelled) {
-          setResult({ id, post, problem: null })
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          const notFound = err instanceof ApiError && err.status === 404
-          setResult({ id, post: null, problem: notFound ? 'notfound' : 'error' })
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [id])
-
-  if (result.id !== id) {
-    return <p>Loading...</p>
+  if (loading) {
+    return <Loading label="Loading post..." />
   }
 
-  if (result.problem === 'notfound') {
+  if (notFound) {
     return (
-      <>
-        <h1>Post not found</h1>
-        <p>
-          This post does not exist, or it was deleted. <Link to="/">Go home</Link>
-        </p>
-      </>
+      <NotFoundMessage title="Post not found">
+        This post does not exist, or it was deleted.
+      </NotFoundMessage>
     )
   }
 
-  if (result.problem === 'error') {
+  if (failed) {
     return (
-      <p className="error-message" role="alert">
-        Could not load this post. Please try again.
-      </p>
+      <ErrorMessage
+        message="Could not load this post. Check your connection and try again."
+        onRetry={retry}
+      />
     )
   }
-
-  const { post } = result
 
   // Only a convenience. The server refuses edits from anyone else anyway.
   if (post.author_id !== user.id) {

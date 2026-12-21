@@ -5,6 +5,9 @@ import { getFieldErrors } from '../api/formErrors.js'
 import { useAuth } from '../context/authContext.js'
 import { formatDate } from '../utils/format.js'
 import FormField from './FormField.jsx'
+import EmptyState from './EmptyState.jsx'
+import ErrorMessage from './ErrorMessage.jsx'
+import Loading from './Loading.jsx'
 import './CommentsSection.css'
 
 // Adds comments to a list without duplicates, oldest first (ids grow over time).
@@ -41,7 +44,9 @@ function CommentsSection({ postId }) {
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState('')
+  const [failed, setFailed] = useState(false)
+  // Adding 1 to this makes the loading effect run again ("Try again").
+  const [attempt, setAttempt] = useState(0)
   const [actionError, setActionError] = useState('')
   const [text, setText] = useState('')
   const [fieldError, setFieldError] = useState('')
@@ -68,7 +73,7 @@ function CommentsSection({ postId }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setError('Could not load comments. Please try again.')
+          setFailed(true)
         }
       })
       .finally(() => {
@@ -80,7 +85,13 @@ function CommentsSection({ postId }) {
     return () => {
       cancelled = true
     }
-  }, [postId])
+  }, [postId, attempt])
+
+  function handleRetry() {
+    setFailed(false)
+    setLoading(true)
+    setAttempt((current) => current + 1)
+  }
 
   async function handleLoadMore() {
     setActionError('')
@@ -191,16 +202,17 @@ function CommentsSection({ postId }) {
         </p>
       )}
 
-      {loading && <p>Loading comments...</p>}
+      {loading && <Loading label="Loading comments..." />}
 
-      {error && (
-        <p className="error-message" role="alert">
-          {error}
-        </p>
+      {failed && (
+        <ErrorMessage
+          message="Could not load comments. Check your connection and try again."
+          onRetry={handleRetry}
+        />
       )}
 
-      {!loading && !error && comments.length === 0 && (
-        <p className="page-note">No comments yet. Be the first!</p>
+      {!loading && !failed && comments.length === 0 && (
+        <EmptyState>No comments yet. Be the first to comment!</EmptyState>
       )}
 
       <ul className="comment-list">

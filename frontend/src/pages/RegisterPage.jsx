@@ -4,6 +4,7 @@ import { ApiError, api } from '../api/client.js'
 import { getFieldErrors } from '../api/formErrors.js'
 import FormField from '../components/FormField.jsx'
 import { useAuth } from '../context/authContext.js'
+import Loading from '../components/Loading.jsx'
 
 function RegisterPage() {
   const { isAuthenticated, loading, login } = useAuth()
@@ -17,7 +18,7 @@ function RegisterPage() {
   const [submitting, setSubmitting] = useState(false)
 
   if (loading) {
-    return <p>Loading...</p>
+    return <Loading />
   }
 
   // Logged in already (or just registered and logged in): go home.

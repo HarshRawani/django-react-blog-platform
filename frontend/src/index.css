@@ -371,3 +371,21 @@ a.btn:hover {
 .empty-state p {
   margin: 0;
 }
+
+/* Not found pages */
+.not-found {
+  text-align: center;
+  padding: 3rem 1rem;
+}
+
+.not-found-code {
+  margin: 0;
+  font-size: 4rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-border);
+}
+
+.not-found .btn {
+  margin-top: 0.5rem;
+}
