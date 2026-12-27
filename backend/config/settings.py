@@ -17,6 +17,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -163,6 +165,35 @@ SIMPLE_JWT = {
 # Uploaded files (post images)
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+
+# Media storage: the local media folder by default, ImageKit when USE_IMAGEKIT=True.
+USE_IMAGEKIT = os.getenv('USE_IMAGEKIT') == 'True'
+if 'test' in sys.argv:
+    # The test suite must never upload to ImageKit, even if .env says True.
+    USE_IMAGEKIT = False
+
+IMAGEKIT_PRIVATE_KEY = os.getenv('IMAGEKIT_PRIVATE_KEY', '')
+IMAGEKIT_URL_ENDPOINT = os.getenv('IMAGEKIT_URL_ENDPOINT', '')
+
+if USE_IMAGEKIT and not (IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT):
+    raise ImproperlyConfigured(
+        'USE_IMAGEKIT is True, so IMAGEKIT_PRIVATE_KEY and '
+        'IMAGEKIT_URL_ENDPOINT must both be set.'
+    )
+
+STORAGES = {
+    'default': {
+        'BACKEND': (
+            'blog.storage.ImageKitStorage'
+            if USE_IMAGEKIT
+            else 'django.core.files.storage.FileSystemStorage'
+        ),
+    },
+    'staticfiles': {
+        'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+    },
+}
 
 
 # Faster password hashing, ONLY while running the test suite (manage.py test).
