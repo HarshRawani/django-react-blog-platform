@@ -2,6 +2,7 @@ import io
 import os
 import shutil
 import tempfile
+from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -11,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import Category, Comment, Follow, Like, Post, Profile
 
@@ -780,3 +782,236 @@ class CategoryAssignTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         names = [category['name'] for category in response.data]
         self.assertEqual(names, ['Tech', 'Travel'])
+
+
+class RegistrationTests(APITestCase):
+    URL = '/api/auth/register/'
+
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username='alice', email='alice@example.com', password='StrongPass#2026'
+        )
+
+    def register(self, **overrides):
+        data = {
+            'username': 'dana',
+            'email': 'dana@example.com',
+            'password': 'GoodPass#2026',
+        }
+        data.update(overrides)
+        return self.client.post(self.URL, data, format='json')
+
+    def test_duplicate_username_is_rejected(self):
+        response = self.register(username='alice')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('username', response.data)
+
+    def test_duplicate_email_ignores_case(self):
+        response = self.register(email='ALICE@EXAMPLE.COM')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_short_password_is_rejected(self):
+        response = self.register(password='Ab1#')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('password', response.data)
+
+    def test_common_numeric_password_is_rejected(self):
+        response = self.register(password='12345678')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('password', response.data)
+
+    def test_email_is_required(self):
+        response = self.client.post(
+            self.URL,
+            {'username': 'dana', 'password': 'GoodPass#2026'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_invalid_email_is_rejected(self):
+        response = self.register(email='not-an-email')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_username_with_spaces_is_rejected(self):
+        response = self.register(username='dana smith')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('username', response.data)
+
+    def test_empty_request_lists_every_missing_field(self):
+        response = self.client.post(self.URL, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        for field in ('username', 'email', 'password'):
+            self.assertIn(field, response.data)
+
+    def test_password_is_stored_hashed(self):
+        self.register(password='GoodPass#2026')
+        user = User.objects.get(username='dana')
+        self.assertNotEqual(user.password, 'GoodPass#2026')
+        self.assertTrue(user.check_password('GoodPass#2026'))
+
+    def test_response_contains_only_safe_fields(self):
+        response = self.register()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(set(response.data.keys()), {'id', 'username', 'email'})
+
+    def test_failed_registration_creates_nothing(self):
+        users_before = User.objects.count()
+        profiles_before = Profile.objects.count()
+        self.register(username='alice')
+        self.assertEqual(User.objects.count(), users_before)
+        self.assertEqual(Profile.objects.count(), profiles_before)
+
+    def test_registration_cannot_make_a_staff_user(self):
+        response = self.register(is_staff=True, is_superuser=True)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(username='dana')
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+
+    def test_registered_user_can_log_in(self):
+        self.register(password='GoodPass#2026')
+        response = self.client.post(
+            '/api/auth/login/',
+            {'username': 'dana', 'password': 'GoodPass#2026'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('access', response.data)
+
+
+class TokenFlowTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username='alice', email='alice@example.com', password='StrongPass#2026'
+        )
+
+    def login(self):
+        response = self.client.post(
+            '/api/auth/login/',
+            {'username': 'alice', 'password': 'StrongPass#2026'},
+            format='json',
+        )
+        return response.data
+
+    def use_token(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+
+    # Refresh
+    def test_refresh_returns_a_working_access_token(self):
+        tokens = self.login()
+        response = self.client.post(
+            '/api/auth/refresh/', {'refresh': tokens['refresh']}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.use_token(response.data['access'])
+        me = self.client.get('/api/auth/me/')
+        self.assertEqual(me.status_code, status.HTTP_200_OK)
+
+    def test_refresh_with_garbage_token_fails(self):
+        response = self.client.post(
+            '/api/auth/refresh/', {'refresh': 'garbage'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_without_token_is_bad_request(self):
+        response = self.client.post('/api/auth/refresh/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_access_token_cannot_be_used_to_refresh(self):
+        tokens = self.login()
+        response = self.client.post(
+            '/api/auth/refresh/', {'refresh': tokens['access']}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # Bad and expired access tokens
+    def test_refresh_token_cannot_be_used_as_access_token(self):
+        tokens = self.login()
+        self.use_token(tokens['refresh'])
+        response = self.client.get('/api/auth/me/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_garbage_access_token_is_rejected(self):
+        self.use_token('garbage')
+        response = self.client.get('/api/auth/me/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_expired_access_token_is_rejected(self):
+        token = AccessToken.for_user(self.alice)
+        token.set_exp(lifetime=timedelta(seconds=-10))
+        self.use_token(str(token))
+        response = self.client.get('/api/auth/me/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_bad_token_is_rejected_even_on_a_public_endpoint(self):
+        # This is why the React app sends login and register with no token.
+        self.use_token('garbage')
+        response = self.client.get('/api/posts/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # Login
+    def test_login_with_unknown_user_fails(self):
+        response = self.client.post(
+            '/api/auth/login/',
+            {'username': 'nobody_here', 'password': 'StrongPass#2026'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_login_with_missing_fields_is_bad_request(self):
+        response = self.client.post('/api/auth/login/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_inactive_user_cannot_log_in(self):
+        self.alice.is_active = False
+        self.alice.save()
+        response = self.client.post(
+            '/api/auth/login/',
+            {'username': 'alice', 'password': 'StrongPass#2026'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # Logout
+    def test_logout_requires_login(self):
+        tokens = self.login()
+        response = self.client.post(
+            '/api/auth/logout/', {'refresh': tokens['refresh']}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_logout_without_refresh_token_is_bad_request(self):
+        tokens = self.login()
+        self.use_token(tokens['access'])
+        response = self.client.post('/api/auth/logout/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_logout_with_invalid_refresh_token_is_bad_request(self):
+        tokens = self.login()
+        self.use_token(tokens['access'])
+        response = self.client.post(
+            '/api/auth/logout/', {'refresh': 'garbage'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_logging_out_twice_is_rejected(self):
+        tokens = self.login()
+        self.use_token(tokens['access'])
+        first = self.client.post(
+            '/api/auth/logout/', {'refresh': tokens['refresh']}, format='json'
+        )
+        second = self.client.post(
+            '/api/auth/logout/', {'refresh': tokens['refresh']}, format='json'
+        )
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # Current user
+    def test_current_user_response_has_only_safe_fields(self):
+        tokens = self.login()
+        self.use_token(tokens['access'])
+        response = self.client.get('/api/auth/me/')
+        self.assertEqual(set(response.data.keys()), {'id', 'username', 'email'})
