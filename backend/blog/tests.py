@@ -1015,3 +1015,131 @@ class TokenFlowTests(APITestCase):
         self.use_token(tokens['access'])
         response = self.client.get('/api/auth/me/')
         self.assertEqual(set(response.data.keys()), {'id', 'username', 'email'})
+
+
+class PostCreateTests(APITestCase):
+    URL = '/api/posts/'
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.client.force_authenticate(user=self.alice)
+
+    def test_missing_content_is_rejected(self):
+        response = self.client.post(self.URL, {'title': 't'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('content', response.data)
+
+    def test_whitespace_only_title_is_rejected(self):
+        data = {'title': '   ', 'content': 'c'}
+        response = self.client.post(self.URL, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('title', response.data)
+
+    def test_whitespace_only_content_is_rejected(self):
+        data = {'title': 't', 'content': '   \n  '}
+        response = self.client.post(self.URL, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('content', response.data)
+
+    def test_title_over_200_characters_is_rejected(self):
+        data = {'title': 'a' * 201, 'content': 'c'}
+        response = self.client.post(self.URL, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('title', response.data)
+
+    def test_title_of_exactly_200_characters_is_accepted(self):
+        data = {'title': 'a' * 200, 'content': 'c'}
+        response = self.client.post(self.URL, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_title_and_content_are_trimmed(self):
+        data = {'title': '  Spaced  ', 'content': '  Body  '}
+        response = self.client.post(self.URL, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['title'], 'Spaced')
+        self.assertEqual(response.data['content'], 'Body')
+
+    def test_created_post_has_the_expected_fields(self):
+        response = self.client.post(self.URL, {'title': 't', 'content': 'c'}, format='json')
+        expected = {
+            'id', 'author', 'author_id', 'category', 'category_name',
+            'likes_count', 'comments_count', 'is_liked', 'title', 'content',
+            'image', 'created_at', 'updated_at',
+        }
+        self.assertEqual(set(response.data.keys()), expected)
+
+    def test_created_post_can_be_read_back(self):
+        created = self.client.post(self.URL, {'title': 'Readable', 'content': 'c'}, format='json')
+        response = self.client.get(f'/api/posts/{created.data["id"]}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['title'], 'Readable')
+        self.assertEqual(response.data['author'], 'alice')
+
+    def test_failed_creation_saves_nothing(self):
+        before = Post.objects.count()
+        self.client.post(self.URL, {'title': '', 'content': ''}, format='json')
+        self.assertEqual(Post.objects.count(), before)
+
+
+class PostOwnershipTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='Alice post', content='Original')
+        self.url = f'/api/posts/{self.post.pk}/'
+
+    def test_other_user_cannot_replace_post_with_put(self):
+        self.client.force_authenticate(user=self.bob)
+        response = self.client.put(
+            self.url, {'title': 'Hacked', 'content': 'Hacked'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.title, 'Alice post')
+        self.assertEqual(self.post.content, 'Original')
+
+    def test_anonymous_cannot_delete(self):
+        response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(Post.objects.filter(pk=self.post.pk).exists())
+
+    def test_author_can_replace_post_with_put(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.put(
+            self.url, {'title': 'New title', 'content': 'New content'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.title, 'New title')
+        self.assertEqual(self.post.content, 'New content')
+
+    def test_author_cannot_change_the_author(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.patch(
+            self.url, {'author': 'bob', 'author_id': self.bob.pk}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.author, self.alice)
+        self.assertEqual(response.data['author'], 'alice')
+
+    def test_editing_keeps_created_at(self):
+        created = self.post.created_at
+        self.client.force_authenticate(user=self.alice)
+        self.client.patch(self.url, {'title': 'Edited'}, format='json')
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.created_at, created)
+
+    def test_editing_a_missing_post_returns_404(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.patch('/api/posts/99999/', {'title': 'x'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_deleting_a_missing_post_returns_404(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.delete('/api/posts/99999/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reading_a_missing_post_returns_404(self):
+        response = self.client.get('/api/posts/99999/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
