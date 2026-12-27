@@ -2,18 +2,23 @@ import io
 import os
 import shutil
 import tempfile
-from datetime import timedelta
+import imagekitio
+import re
 
+from datetime import timedelta
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, transaction
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
-
+from types import SimpleNamespace
+from unittest import mock
+from django.core.files.storage import storages
+from .storage import ImageKitStorage, ImageUploadError
 from .models import Category, Comment, Follow, Like, Post, Profile
 
 
@@ -1298,3 +1303,212 @@ class DataIntegrityTests(APITestCase):
         self.assertEqual(Follow.objects.count(), 0)
         self.assertEqual(Profile.objects.count(), 0)
         self.assertTrue(User.objects.filter(username='bob').exists())
+
+
+class FakeFiles:
+    """Stands in for client.files. Records every upload instead of sending it."""
+
+    def __init__(self):
+        self.error = None
+        self.calls = []
+
+    def upload(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        folder = kwargs.get('folder', '').rstrip('/')
+        stem, extension = os.path.splitext(kwargs['file_name'])
+        return SimpleNamespace(file_path=f'{folder}/{stem}_fake1234{extension}')
+
+
+def make_fake_client():
+    return SimpleNamespace(files=FakeFiles())
+
+
+class FakeImageKitError(imagekitio.APIError):
+    """An ImageKit failure. It skips the SDK's own constructor on purpose."""
+
+    def __init__(self):
+        Exception.__init__(self, 'fake ImageKit failure')
+
+
+@override_settings(
+    IMAGEKIT_URL_ENDPOINT='https://ik.imagekit.io/demo',
+    IMAGEKIT_PRIVATE_KEY='private_test',
+)
+class ImageKitStorageTests(SimpleTestCase):
+    def setUp(self):
+        self.fake = make_fake_client()
+        self.storage = ImageKitStorage()
+        self.storage._client = self.fake
+
+    def save(self, name='posts/My Photo.PNG', content_type='image/png', data=b'image-bytes'):
+        content = SimpleUploadedFile('upload', data, content_type=content_type)
+        return self.storage.save(name, content)
+
+    def test_upload_goes_to_the_posts_folder_with_the_file_contents(self):
+        self.save(data=b'the-real-bytes')
+        self.assertEqual(len(self.fake.files.calls), 1)
+        call = self.fake.files.calls[0]
+        self.assertEqual(call['folder'], '/posts')
+        self.assertEqual(call['file'], b'the-real-bytes')
+
+    def test_file_name_is_random_and_keeps_the_extension(self):
+        self.save(name='posts/My Holiday Photo.PNG')
+        file_name = self.fake.files.calls[0]['file_name']
+        self.assertRegex(file_name, r'^[0-9a-f]{32}\.png$')
+        self.assertNotIn('Holiday', file_name)
+
+    def test_extension_comes_from_the_content_type(self):
+        self.save(name='posts/photo.bin', content_type='image/webp')
+        self.assertTrue(self.fake.files.calls[0]['file_name'].endswith('.webp'))
+
+    def test_unknown_content_type_falls_back_to_a_safe_original_extension(self):
+        self.save(name='posts/photo.JPG', content_type='application/octet-stream')
+        self.assertTrue(self.fake.files.calls[0]['file_name'].endswith('.jpg'))
+
+    def test_unsupported_file_type_is_refused_without_calling_imagekit(self):
+        with self.assertRaises(ValueError):
+            self.save(name='posts/program.exe', content_type='text/plain')
+        self.assertEqual(self.fake.files.calls, [])
+
+    def test_stored_name_is_the_path_without_a_leading_slash(self):
+        stored = self.save()
+        self.assertRegex(stored, r'^posts/[0-9a-f]{32}_fake1234\.png$')
+
+    def test_stored_name_fits_the_database_column(self):
+        stored = self.save(name='posts/' + 'long-name-' * 30 + '.png')
+        self.assertLessEqual(len(stored), 100)
+
+    def test_url_is_the_endpoint_plus_the_name(self):
+        url = self.storage.url('posts/a.png')
+        self.assertEqual(url, 'https://ik.imagekit.io/demo/posts/a.png')
+
+    def test_url_ignores_extra_slashes(self):
+        with override_settings(IMAGEKIT_URL_ENDPOINT='https://ik.imagekit.io/demo/'):
+            url = self.storage.url('/posts/a.png')
+        self.assertEqual(url, 'https://ik.imagekit.io/demo/posts/a.png')
+
+    def test_exists_is_always_false(self):
+        self.assertFalse(self.storage.exists('posts/anything.png'))
+
+    def test_imagekit_failure_becomes_a_clean_api_error(self):
+        self.fake.files.error = FakeImageKitError()
+        with self.assertLogs('blog.storage', level='ERROR'):
+            with self.assertRaises(ImageUploadError):
+                self.save()
+
+    def test_upload_error_has_a_502_status(self):
+        self.assertEqual(ImageUploadError.status_code, 502)
+
+    def test_delete_and_open_are_not_supported(self):
+        with self.assertRaises(NotImplementedError):
+            self.storage.delete('posts/a.png')
+        with self.assertRaises(NotImplementedError):
+            self.storage.open('posts/a.png')
+
+    def test_client_is_created_once_with_the_private_key(self):
+        storage = ImageKitStorage()
+        with mock.patch('blog.storage.ImageKit') as fake_class:
+            first = storage.client
+            second = storage.client
+        fake_class.assert_called_once_with(private_key='private_test', timeout=20.0)
+        self.assertIs(first, second)
+
+    def test_the_client_is_not_created_until_a_file_is_uploaded(self):
+        with mock.patch('blog.storage.ImageKit') as fake_class:
+            ImageKitStorage()
+        fake_class.assert_not_called()
+
+
+@override_settings(
+    STORAGES={
+        'default': {'BACKEND': 'blog.storage.ImageKitStorage'},
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    },
+    IMAGEKIT_URL_ENDPOINT='https://ik.imagekit.io/demo',
+    IMAGEKIT_PRIVATE_KEY='private_test',
+)
+class ImageKitUploadThroughApiTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.client.force_authenticate(user=self.alice)
+        # Replace the real client of the (cached) storage with a fake for this test.
+        self.fake = make_fake_client()
+        storages['default']._client = self.fake
+
+    def create_post(self, **extra):
+        data = {'title': 'With image', 'content': 'c', 'image': make_png(50)}
+        data.update(extra)
+        return self.client.post('/api/posts/', data, format='multipart')
+
+    def test_valid_image_is_uploaded_to_imagekit_and_its_url_returned(self):
+        response = self.create_post()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(self.fake.files.calls), 1)
+        self.assertEqual(self.fake.files.calls[0]['folder'], '/posts')
+        self.assertRegex(
+            response.data['image'],
+            r'^https://ik\.imagekit\.io/demo/posts/[0-9a-f]{32}_fake1234\.png$',
+        )
+        # The database keeps the short path, not the full address.
+        stored = Post.objects.get(pk=response.data['id']).image.name
+        self.assertRegex(stored, r'^posts/[0-9a-f]{32}_fake1234\.png$')
+
+    def test_non_image_never_reaches_imagekit(self):
+        fake_file = SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')
+        response = self.create_post(image=fake_file)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('image', response.data)
+        self.assertEqual(self.fake.files.calls, [])
+
+    def test_oversized_image_never_reaches_imagekit(self):
+        response = self.create_post(image=make_png(1000))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('image', response.data)
+        self.assertEqual(self.fake.files.calls, [])
+
+    def test_imagekit_outage_returns_502_and_creates_no_post(self):
+        self.fake.files.error = FakeImageKitError()
+        # The failed save marks the surrounding test transaction as broken, so the
+        # request gets its own savepoint. Production has no open transaction here.
+        with self.assertLogs('blog.storage', level='ERROR'):
+            with transaction.atomic():
+                response = self.create_post()
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(Post.objects.count(), 0)
+
+    def test_post_without_an_image_does_not_call_imagekit(self):
+        response = self.client.post('/api/posts/', {'title': 't', 'content': 'c'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data['image'])
+        self.assertEqual(self.fake.files.calls, [])
+
+    def test_editing_text_does_not_upload_again(self):
+        created = self.create_post()
+        response = self.client.patch(
+            f'/api/posts/{created.data["id"]}/', {'title': 'Edited'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(self.fake.files.calls), 1)
+        self.assertEqual(response.data['image'], created.data['image'])
+
+    def test_replacing_the_image_uploads_the_new_one(self):
+        created = self.create_post()
+        response = self.client.patch(
+            f'/api/posts/{created.data["id"]}/', {'image': make_png(60)}, format='multipart'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(self.fake.files.calls), 2)
+        self.assertNotEqual(response.data['image'], created.data['image'])
+
+    def test_removing_the_image_clears_it(self):
+        created = self.create_post()
+        response = self.client.patch(
+            f'/api/posts/{created.data["id"]}/', {'image': ''}, format='multipart'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data['image'])
+        self.assertEqual(len(self.fake.files.calls), 1)
