@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import sys
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -162,3 +163,10 @@ SIMPLE_JWT = {
 # Uploaded files (post images)
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+
+# Faster password hashing, ONLY while running the test suite (manage.py test).
+# The real server never has "test" in its arguments, so production keeps
+# Django's strong default hasher.
+if 'test' in sys.argv:
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
