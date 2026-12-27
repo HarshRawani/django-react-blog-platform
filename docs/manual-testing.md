@@ -195,3 +195,18 @@ Copy one row per test run. Get the version with `git rev-parse --short HEAD`.
 2. Reproduce it once more. Check the Console and the Network tab (the failing request's status and response).
 3. Check the backend terminal for a Python error.
 4. Fix it, run the automated tests (`python manage.py test`), then repeat the whole section that failed.
+
+## 15. ImageKit media storage (run with `USE_IMAGEKIT=True`)
+
+- [ ] **15.1** In `backend/.env`, set `USE_IMAGEKIT=True` and restart the backend.
+- [ ] **15.2** Create a post with `/tmp/small.png`. Expect the picture on the post page. In F12, Network, the image request goes to `ik.imagekit.io`, not to `127.0.0.1:8000`.
+- [ ] **15.3** `backend/media/posts/` has **no** new file.
+- [ ] **15.4** The API's `image` value (`http://127.0.0.1:8000/api/posts/ID/`) starts with your URL endpoint.
+- [ ] **15.5** In the ImageKit Media library, the file is in the `posts` folder with a random name, not the original file name.
+- [ ] **15.6** `/tmp/big.png`, a `.txt` file and `/tmp/fake.png` (text pretending to be an image) are each refused with a message under the image field, and **nothing new** appears in the Media library.
+- [ ] **15.7** Edit only a post's text. Expect no new file in the Media library, and the picture stays.
+- [ ] **15.8** Replace the image. Expect a new file in the Media library and the new picture on the post. (The old file stays there. Cleaning up is optional.)
+- [ ] **15.9** Remove the image. Expect no picture on the post and nothing new uploaded.
+- [ ] **15.10** Start the backend with a wrong key (`env IMAGEKIT_PRIVATE_KEY=wrong python manage.py runserver`). A post **with** an image shows an error and is **not** created. A post **without** an image still works.
+- [ ] **15.11** Run `python manage.py test` with `USE_IMAGEKIT=True` in `.env`. Expect `OK`, and **no** new files in the Media library (the test run never uploads).
+- [ ] **15.12** When finished, set `USE_IMAGEKIT=False` again for everyday work and restart.
