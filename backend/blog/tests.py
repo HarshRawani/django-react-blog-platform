@@ -1143,3 +1143,158 @@ class PostOwnershipTests(APITestCase):
     def test_reading_a_missing_post_returns_404(self):
         response = self.client.get('/api/posts/99999/')
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class CommentEdgeTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='Alice post', content='x')
+        self.other_post = Post.objects.create(author=self.alice, title='Other post', content='x')
+        self.comment = Comment.objects.create(post=self.post, author=self.bob, content='Bob comment')
+        self.detail_url = f'/api/comments/{self.comment.pk}/'
+        self.list_url = f'/api/posts/{self.post.pk}/comments/'
+
+    def test_anonymous_cannot_edit_a_comment(self):
+        response = self.client.patch(self.detail_url, {'content': 'x'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_anonymous_cannot_delete_a_comment(self):
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(Comment.objects.filter(pk=self.comment.pk).exists())
+
+    def test_editing_cannot_move_a_comment_or_change_its_author(self):
+        self.client.force_authenticate(user=self.bob)
+        data = {'content': 'Edited', 'post': self.other_post.pk, 'author': 'alice'}
+        response = self.client.patch(self.detail_url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.content, 'Edited')
+        self.assertEqual(self.comment.post, self.post)
+        self.assertEqual(self.comment.author, self.bob)
+
+    def test_missing_comment_returns_404(self):
+        response = self.client.get('/api/comments/99999/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_comment_without_content_is_rejected(self):
+        self.client.force_authenticate(user=self.alice)
+        response = self.client.post(self.list_url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('content', response.data)
+
+    def test_comments_are_listed_oldest_first(self):
+        newer = Comment.objects.create(post=self.post, author=self.alice, content='Newer')
+        response = self.client.get(self.list_url)
+        ids = [comment['id'] for comment in response.data['results']]
+        self.assertEqual(ids, [self.comment.pk, newer.pk])
+
+    def test_comment_list_is_paginated(self):
+        for i in range(10):
+            Comment.objects.create(post=self.post, author=self.alice, content=f'Extra {i}')
+        first = self.client.get(self.list_url)
+        self.assertEqual(first.data['count'], 11)
+        self.assertEqual(len(first.data['results']), 10)
+        self.assertIsNotNone(first.data['next'])
+        second = self.client.get(self.list_url, {'page': 2})
+        self.assertEqual(len(second.data['results']), 1)
+
+
+class LikeUniquenessTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post = Post.objects.create(author=self.alice, title='First', content='x')
+        self.other_post = Post.objects.create(author=self.alice, title='Second', content='x')
+
+    def test_database_rejects_a_duplicate_like(self):
+        Like.objects.create(post=self.post, user=self.bob)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Like.objects.create(post=self.post, user=self.bob)
+        self.assertEqual(Like.objects.count(), 1)
+
+    def test_different_users_can_like_the_same_post(self):
+        Like.objects.create(post=self.post, user=self.alice)
+        Like.objects.create(post=self.post, user=self.bob)
+        self.assertEqual(self.post.likes.count(), 2)
+
+    def test_one_user_can_like_different_posts(self):
+        Like.objects.create(post=self.post, user=self.bob)
+        Like.objects.create(post=self.other_post, user=self.bob)
+        self.assertEqual(Like.objects.filter(user=self.bob).count(), 2)
+
+    def test_liking_one_post_does_not_change_another_posts_count(self):
+        self.client.force_authenticate(user=self.bob)
+        self.client.post(f'/api/posts/{self.post.pk}/like/')
+        response = self.client.get(f'/api/posts/{self.other_post.pk}/')
+        self.assertEqual(response.data['likes_count'], 0)
+
+
+class FollowUniquenessTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.carol = User.objects.create_user(username='carol', password='CarolPass#2026')
+
+    def test_following_in_both_directions_is_allowed(self):
+        self.client.force_authenticate(user=self.alice)
+        self.client.post('/api/users/bob/follow/')
+        self.client.force_authenticate(user=self.bob)
+        self.client.post('/api/users/alice/follow/')
+        self.assertEqual(Follow.objects.count(), 2)
+        alice = self.client.get('/api/users/alice/').data
+        self.assertEqual(alice['followers_count'], 1)
+        self.assertEqual(alice['following_count'], 1)
+
+    def test_one_user_can_follow_several_people(self):
+        self.client.force_authenticate(user=self.alice)
+        self.client.post('/api/users/bob/follow/')
+        self.client.post('/api/users/carol/follow/')
+        response = self.client.get('/api/users/alice/')
+        self.assertEqual(response.data['following_count'], 2)
+
+    def test_unique_rule_applies_to_the_pair_not_the_follower(self):
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+        Follow.objects.create(follower=self.alice, followed=self.carol)
+        self.assertEqual(Follow.objects.filter(follower=self.alice).count(), 2)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Follow.objects.create(follower=self.alice, followed=self.carol)
+
+
+class DataIntegrityTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='StrongPass#2026')
+        self.bob = User.objects.create_user(username='bob', password='AnotherPass#2026')
+        self.post_a = Post.objects.create(author=self.alice, title='By alice', content='x')
+        self.post_b = Post.objects.create(author=self.bob, title='By bob', content='x')
+
+    def test_deleting_a_post_removes_its_comments_and_likes(self):
+        Comment.objects.create(post=self.post_a, author=self.bob, content='On a')
+        Like.objects.create(post=self.post_a, user=self.bob)
+        kept_comment = Comment.objects.create(post=self.post_b, author=self.alice, content='On b')
+        self.post_a.delete()
+        self.assertEqual(Comment.objects.count(), 1)
+        self.assertEqual(Like.objects.count(), 0)
+        self.assertTrue(Comment.objects.filter(pk=kept_comment.pk).exists())
+
+    def test_deleting_a_user_removes_everything_they_created(self):
+        Profile.objects.create(user=self.alice)
+        Comment.objects.create(post=self.post_b, author=self.alice, content='Alice on b')
+        Comment.objects.create(post=self.post_a, author=self.bob, content='Bob on a')
+        Like.objects.create(post=self.post_b, user=self.alice)
+        Like.objects.create(post=self.post_a, user=self.bob)
+        Follow.objects.create(follower=self.alice, followed=self.bob)
+        Follow.objects.create(follower=self.bob, followed=self.alice)
+
+        self.alice.delete()
+
+        # Alice's post, and everything attached to it, is gone. Bob's post stays.
+        self.assertEqual(list(Post.objects.values_list('pk', flat=True)), [self.post_b.pk])
+        self.assertEqual(Comment.objects.count(), 0)
+        self.assertEqual(Like.objects.count(), 0)
+        self.assertEqual(Follow.objects.count(), 0)
+        self.assertEqual(Profile.objects.count(), 0)
+        self.assertTrue(User.objects.filter(username='bob').exists())
