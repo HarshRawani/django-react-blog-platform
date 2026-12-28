@@ -210,3 +210,19 @@ Copy one row per test run. Get the version with `git rev-parse --short HEAD`.
 - [ ] **15.10** Start the backend with a wrong key (`env IMAGEKIT_PRIVATE_KEY=wrong python manage.py runserver`). A post **with** an image shows an error and is **not** created. A post **without** an image still works.
 - [ ] **15.11** Run `python manage.py test` with `USE_IMAGEKIT=True` in `.env`. Expect `OK`, and **no** new files in the Media library (the test run never uploads).
 - [ ] **15.12** When finished, set `USE_IMAGEKIT=False` again for everyday work and restart.
+
+## 16. Live deployment (Render and ImageKit)
+
+Replace `API` with your service address, for example `https://blog-platform-api.onrender.com`.
+
+- [ ] **16.1** The Render free database was created on `YYYY-MM-DD`. It **expires 30 days later**, and is deleted 14 days after that unless upgraded. Add a calendar reminder.
+- [ ] **16.2** `API/api/health/` returns `{"status": "ok"}`. The first request after 15 minutes idle can take about a minute.
+- [ ] **16.3** `API/admin/` loads fully styled, and you can log in as the superuser.
+- [ ] **16.4** Plain `http://` is redirected to `https://`.
+- [ ] **16.5** An unknown address (`API/api/posts/99999/`) returns clean JSON, with no traceback.
+- [ ] **16.6** A request with a made-up `Origin` header gets no `Access-Control-Allow-Origin` header. A request from the deployed frontend does (after Step 9).
+- [ ] **16.7** Register, log in, create a post, comment, like and follow work against the live API (the curl calls in Step 7 of the deployment guide).
+- [ ] **16.8** A post with an image uploads to ImageKit: the `image` address starts with your ImageKit endpoint, and the file appears in the ImageKit media library.
+- [ ] **16.9** After **Manual Deploy**, users, posts and images are all still there.
+- [ ] **16.10** The Render logs show no `Traceback` or `ERROR` lines after the checks above.
+- [ ] **16.11** No secret (private key, database URL, `SECRET_KEY`) appears in the repository, in the browser's network tab, or in the frontend build.
