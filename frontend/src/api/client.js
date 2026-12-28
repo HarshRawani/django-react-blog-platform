@@ -5,7 +5,12 @@ import {
   saveTokens,
 } from './tokens.js'
 
-const BASE_URL = import.meta.env.VITE_API_URL
+// The backend address, without a trailing slash (a slash would give "//api/...").
+const BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
+
+if (!BASE_URL) {
+  console.error('VITE_API_URL is not set, so the app cannot reach the API.')
+}
 
 // An error that keeps the HTTP status and the data Django sent back,
 // so forms can show field errors such as "username already exists".
