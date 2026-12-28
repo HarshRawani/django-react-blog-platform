@@ -1512,3 +1512,32 @@ class ImageKitUploadThroughApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIsNone(response.data['image'])
         self.assertEqual(len(self.fake.files.calls), 1)
+
+
+@override_settings(CORS_ALLOWED_ORIGINS=['https://blog.example.com'])
+class CorsTests(APITestCase):
+    ALLOWED = 'https://blog.example.com'
+
+    def test_allowed_origin_gets_a_cors_header(self):
+        response = self.client.get('/api/health/', HTTP_ORIGIN=self.ALLOWED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response['Access-Control-Allow-Origin'], self.ALLOWED)
+
+    def test_other_origin_gets_no_cors_header(self):
+        response = self.client.get('/api/health/', HTTP_ORIGIN='https://evil.example.com')
+        self.assertNotIn('Access-Control-Allow-Origin', response)
+
+    def test_request_without_an_origin_gets_no_cors_header(self):
+        response = self.client.get('/api/health/')
+        self.assertNotIn('Access-Control-Allow-Origin', response)
+
+    def test_preflight_allows_the_authorization_header(self):
+        response = self.client.options(
+            '/api/posts/',
+            HTTP_ORIGIN=self.ALLOWED,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD='POST',
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS='authorization,content-type',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response['Access-Control-Allow-Origin'], self.ALLOWED)
+        self.assertIn('authorization', response['Access-Control-Allow-Headers'].lower())
