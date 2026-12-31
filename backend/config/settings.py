@@ -186,6 +186,8 @@ if not DEBUG and 'test' not in sys.argv:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+        # Start small. Raise it over weeks, once HTTPS is proven. 0 means off.
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '0'))
 
 # Django REST Framework settings
 REST_FRAMEWORK = {
