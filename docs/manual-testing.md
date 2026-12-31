@@ -226,3 +226,4 @@ Replace `API` with your service address, for example `https://blog-platform-api.
 - [ ] **16.9** After **Manual Deploy**, users, posts and images are all still there.
 - [ ] **16.10** The Render logs show no `Traceback` or `ERROR` lines after the checks above.
 - [ ] **16.11** No secret (private key, database URL, `SECRET_KEY`) appears in the repository, in the browser's network tab, or in the frontend build.
+
